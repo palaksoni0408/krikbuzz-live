@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-barlow), system-ui, sans-serif;
+  --font-score: var(--font-barlow-condensed), "Arial Narrow", sans-serif;
+}
+
+@theme {
+  --color-ink: #17212b;
+  --color-paper: #f1f4f3;
+  --color-line: #d5dcda;
+  --color-muted: #55626d;
+  --color-cherry: #a81e2d;
+  --color-cherry-deep: #841522;
+  --color-slab: #16232f;
+  --color-slab-raised: #223443;
+  --color-chalk: #b9c6cf;
+  --color-willow: #e8b64c;
+  --color-turf: #1f6b47;
+}
+
+@layer base {
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-willow);
+    outline-offset: 2px;
+  }
+}
+
+@utility seam {
+  /* Two rows of stitching, as on a cricket ball. */
+  height: 9px;
+  background-image:
+    repeating-linear-gradient(115deg, var(--color-cherry) 0 2px, transparent 2px 7px),
+    repeating-linear-gradient(65deg, var(--color-cherry) 0 2px, transparent 2px 7px);
+  background-size: 100% 4px;
+  background-position: 0 0, 0 5px;
+  background-repeat: no-repeat;
+}
+
+@utility field {
+  @apply w-full rounded-md border border-line bg-white px-3 py-2.5 text-base text-ink placeholder:text-muted;
+}
+
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center rounded-md bg-cherry px-4 font-semibold text-white transition-colors hover:bg-cherry-deep disabled:opacity-50;
+}
+
+@utility btn-quiet {
+  @apply inline-flex min-h-11 items-center justify-center rounded-md border border-line bg-white px-4 font-semibold text-ink transition-colors hover:border-ink disabled:opacity-50;
+}
+
+@keyframes land {
+  from {
+    transform: translateY(-14px) scale(1.25);
+    opacity: 0;
+  }
+}
+
+@utility ball-in {
+  animation: land 260ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ball-in {
+    animation: none;
+  }
+}

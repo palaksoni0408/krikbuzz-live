@@ -1,0 +1,32 @@
+# Render Blueprint for the backend. Render asks for the values marked
+# "sync: false" once, when the Blueprint is created.
+services:
+  - type: web
+    name: krikbuzz-live-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: backend
+    # NODE_ENV=production would otherwise leave out the TypeScript compiler.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGIN
+        value: https://krikbuzz-live.vercel.app
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: scorer
+      - key: ADMIN_PASSWORD
+        generateValue: true
