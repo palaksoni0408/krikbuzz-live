@@ -108,6 +108,20 @@ describe('live balls', () => {
   });
 });
 
+it('announces exactly what is stored, across innings and games', async () => {
+  const s = await boot();
+  const { ballsAfter, ensureDemo, getState, simulateDueBall } = await import('../src/matches.js');
+  await ensureDemo(s.pool, 1, 1);
+  await s.pool.query('UPDATE simulation_state SET interval_ms = 0');
+  const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+  for (let i = 0; i < 60; i++) {
+    const { ball, state } = (await simulateDueBall(s.pool))!;
+    expect(plain(state)).toEqual(plain(await getState(s.pool, 'demo')));
+    expect(plain([ball])).toEqual(plain(await ballsAfter(s.pool, 'demo', ball.seq - 1, 1)));
+  }
+  expect((await getState(s.pool, 'demo')).match.game).toBeGreaterThan(2);
+}, 20_000);
+
 describe('two servers sharing Redis', () => {
   it('give their viewers the same balls and chat', async () => {
     const env = { ...FAST, REDIS_URL: TEST_REDIS_URL };

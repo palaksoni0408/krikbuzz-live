@@ -327,23 +327,27 @@ function present(loaded: Loaded) {
 type Presented = ReturnType<typeof present>;
 
 async function extras(db: Db, matchId: string, game: number) {
-  const sim = await db.query(
-    `SELECT is_running AS running, interval_ms AS "intervalMs" FROM simulation_state WHERE match_id = $1`,
-    [matchId],
-  );
-  const last = await db.query(
-    `SELECT result FROM innings WHERE match_id = $1 AND innings_number = $2`,
+  const { rows } = await db.query(
+    `SELECT
+       (SELECT json_build_object('running', is_running, 'intervalMs', interval_ms)
+        FROM simulation_state WHERE match_id = $1) AS simulation,
+       (SELECT result FROM innings WHERE match_id = $1 AND innings_number = $2) AS previous`,
     [matchId, firstInningsOf(game) - 1],
   );
   return {
-    simulation: (sim.rows[0] ?? null) as { running: boolean; intervalMs: number } | null,
-    previousResult: (last.rows[0]?.result ?? null) as string | null,
+    simulation: rows[0].simulation as { running: boolean; intervalMs: number } | null,
+    previousResult: rows[0].previous as string | null,
   };
 }
 export type MatchState = Presented & Awaited<ReturnType<typeof extras>>;
 
 export async function getState(db: Db, id: string): Promise<MatchState> {
-  const state = present(await load(db, id));
+  return withExtras(db, await load(db, id));
+}
+
+async function withExtras(db: Db, loaded: Loaded): Promise<MatchState> {
+  const state = present(loaded);
+  const id = loaded.match.id;
   return { ...state, ...(await extras(db, id, state.match.game)) };
 }
 
@@ -471,7 +475,7 @@ async function bowl(db: Db, id: string, input: BallInput | null): Promise<BallRe
   const inserted = await db.query(
     `INSERT INTO balls (match_id, innings_id, innings_number, seq, over_number, ball_number, is_legal,
        batter_id, non_striker_id, bowler_id, runs_bat, extras, extra_type, wicket_type, dismissed_id, fielder_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id, created_at`,
     [
       id, side.id, side.number, seq, ball.overNo, ball.ballNo, isLegal(ball), ball.strikerId,
       ball.nonStrikerId, ball.bowlerId, ball.runsBat, ball.extraRuns, ball.extraType,
@@ -532,7 +536,19 @@ async function bowl(db: Db, id: string, input: BallInput | null): Promise<BallRe
     await db.query('UPDATE simulation_state SET is_running = false WHERE match_id = $1', [id]);
   }
 
-  const stateAfter = await getState(db, id);
+  // Worked out in memory: reading it all back would delay every ball.
+  match.lastSeq = seq;
+  match.currentInnings = side.number;
+  if (finished) match.status = 'completed';
+  Object.assign(side, {
+    balls: after, state: newState, result: decided?.result ?? null, winnerId: decided?.winner?.id ?? null,
+  });
+  if (!loaded.sides.includes(side)) {
+    // A new game leaves the old one's innings behind.
+    loaded.sides = [...loaded.sides.filter((s) => gameOf(s.number) === gameOf(side.number)), side];
+  }
+  loaded.next = nextSide(match, loaded.sides, loaded.squads);
+  const stateAfter = await withExtras(db, loaded);
   if (newState.complete) {
     const summary = plainSummary(stateAfter);
     await db.query(
@@ -541,9 +557,29 @@ async function bowl(db: Db, id: string, input: BallInput | null): Promise<BallRe
     );
     stateAfter.innings.at(-1)!.summary = { ...summary, model: null };
   }
-  const [event] = await ballsAfter(db, id, seq - 1, 1);
   return {
-    ball: event!,
+    ball: {
+      type: 'ball',
+      seq,
+      matchId: id,
+      innings: side.number,
+      over: ball.overNo,
+      ball: ball.ballNo,
+      runs: totalRuns(ball),
+      runsOffBat: ball.runsBat,
+      extras: ball.extraRuns,
+      extraType: ball.extraType,
+      legal: isLegal(ball),
+      wicket: ball.wicketType !== null,
+      wicketType: ball.wicketType,
+      dismissed: player(ball.dismissedId)?.name ?? null,
+      batter: player(ball.strikerId)!.name,
+      bowler: player(ball.bowlerId)!.name,
+      symbol: ballSymbol(ball),
+      commentary: text,
+      aiCommentary: false,
+      timestamp: inserted.rows[0].created_at,
+    },
     state: stateAfter,
     overEnded,
     inningsEnded: newState.complete ? side.id : null,
