@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import pg from 'pg';
+import { log } from './log.js';
 
 export type Pool = pg.Pool;
 export type Db = Pick<pg.PoolClient, 'query'>;
@@ -10,7 +11,7 @@ export function createPool(connectionString: string, caCert?: string): Pool {
   // sslmode in the URL would override the ssl object below.
   url.searchParams.delete('sslmode');
   if (!local && !caCert) {
-    console.warn('DATABASE_CA_CERT is not set: the database connection is encrypted but the server is not verified.');
+    log.warn('DATABASE_CA_CERT is not set: the database connection is encrypted but the server is not verified.');
   }
   const pool = new pg.Pool({
     connectionString: url.toString(),
@@ -19,7 +20,7 @@ export function createPool(connectionString: string, caCert?: string): Pool {
     ssl: local ? false : caCert ? { ca: caCert } : { rejectUnauthorized: false },
   });
   // An idle connection dropped by the server must not take the process down.
-  pool.on('error', (err) => console.error('Idle database connection failed:', err.message));
+  pool.on('error', (err) => log.error('Idle database connection failed', err));
   return pool;
 }
 

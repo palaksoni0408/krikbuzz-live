@@ -1,30 +1,48 @@
 import { createServer } from 'node:http';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { Redis } from 'ioredis';
 import { ZodError } from 'zod';
-import { geminiGenerator, type Generate } from './ai.js';
+import { gemini, type Model } from './ai.js';
 import { Auth, ensureAdmin } from './auth.js';
+import { Bus } from './bus.js';
 import type { Config } from './config.js';
 import { createPool, migrate } from './db.js';
 import { RuleError } from './engine.js';
 import { HttpError } from './errors.js';
+import { LiveHub } from './live.js';
+import { log } from './log.js';
+import { ensureDemo } from './matches.js';
 import { RateLimiter } from './rateLimit.js';
-import { Realtime } from './realtime.js';
 import { apiRoutes } from './routes.js';
-import { startSimulator } from './schedule.js';
 import { seedTeams } from './seed.js';
+import { runSimulations } from './simulation.js';
+import { AiWorker } from './worker.js';
 
-/** Builds the whole service. `generate` replaces Gemini in tests. */
-export async function createApp(config: Config, generate?: Generate) {
+export interface Models {
+  /** Runs all the time, in the background. */
+  commentary: Model | null;
+  /** Questions, moderation and summaries. */
+  writing: Model | null;
+}
+
+/** Builds the whole service. `models` replaces Gemini in tests. */
+export async function createApp(config: Config, models?: Models) {
   const pool = createPool(config.DATABASE_URL, config.DATABASE_CA_CERT);
   await migrate(pool);
   await seedTeams(pool);
   await ensureAdmin(pool, config);
 
-  const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 }) : null;
-  redis?.on('error', (err) => console.error('Redis:', err.message));
+  const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 }) : null;
+  redis?.on('error', (err) => log.error('Redis', err));
+
+  const key = config.GEMINI_API_KEY;
+  const ai: Models = models ?? {
+    commentary: key ? gemini(key, config.GEMINI_COMMENTARY_MODEL) : null,
+    writing: key ? gemini(key, config.GEMINI_MODEL) : null,
+  };
 
   const app = express();
   // Render puts exactly one proxy in front, so req.ip is the visitor's address.
@@ -34,46 +52,66 @@ export async function createApp(config: Config, generate?: Generate) {
   app.use(express.json({ limit: '10kb' }));
 
   const http = createServer(app);
-  const auth = new Auth(pool, config.JWT_SECRET);
-  const limiter = new RateLimiter(redis);
-  const realtime = new Realtime(http, pool, auth, limiter, { origins: config.corsOrigins, redis });
-  const ai =
-    generate ??
-    (config.GEMINI_API_KEY ? geminiGenerator(config.GEMINI_API_KEY, config.GEMINI_MODEL) : null);
+  const bus = new Bus(redis);
+  const hub = new LiveHub(http, pool, redis, bus);
+  const worker = new AiWorker(pool, bus, ai, (id) => hub.watching(id), config.AI_COMMENTARY_GAP_MS);
+  const lag = monitorEventLoopDelay({ resolution: 20 });
+  lag.enable();
 
-  app.get('/health', async (_req, res) => {
+  const health = async () => {
     await pool.query('SELECT 1');
-    res.json({
-      ok: true,
-      redis: redis ? redis.status === 'ready' : 'not configured',
-      ai: ai ? 'gemini' : 'scorecard only',
-    });
-  });
-  app.use('/api', apiRoutes({ pool, auth, limiter, realtime, generate: ai }));
+    const report = {
+      status: 'ok',
+      database: 'ok',
+      redis: redis ? (redis.status === 'ready' ? 'ok' : 'down') : 'not configured',
+      ai: ai.writing?.name ?? 'not configured',
+      simulator: config.SIMULATOR,
+      connections: hub.connections,
+      commentaryQueue: await worker.queueDepth(),
+      eventLoopLagMs: Math.round(lag.percentile(99) / 1e6),
+      uptimeSeconds: Math.round(process.uptime()),
+    };
+    lag.reset();
+    return report;
+  };
+
+  app.use('/api', apiRoutes({
+    pool,
+    auth: new Auth(pool, config.JWT_SECRET),
+    limiter: new RateLimiter(redis),
+    bus,
+    model: ai.writing,
+    intervalMs: config.SIM_BALL_INTERVAL_MS,
+    health,
+  }));
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found.' });
   });
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     const { status, message } = toResponse(err);
-    if (status >= 500) console.error(err);
+    if (status >= 500) log.error('Request failed', err, { method: req.method, path: req.path });
     res.status(status).json({ error: message });
   });
 
-  const stopSimulator =
-    config.SIMULATOR === 'on'
-      ? startSimulator(pool, config, {
-          ball: (e) => realtime.ball(e),
-          fixtures: () => realtime.fixtures(),
-        })
-      : async () => {};
+  let stopSimulations = async () => {};
+  if (config.SIMULATOR === 'on') {
+    await ensureDemo(pool, config.SIM_OVERS, config.SIM_BALL_INTERVAL_MS);
+    stopSimulations = runSimulations(pool, bus);
+  }
+  worker.start();
 
   return {
     http,
     pool,
+    worker,
     async close() {
-      await stopSimulator();
-      await realtime.close();
+      await stopSimulations();
+      await worker.stop();
+      hub.close();
+      await new Promise((resolve) => http.close(resolve));
+      bus.close();
       redis?.disconnect();
+      lag.disable();
       await pool.end();
     },
   };

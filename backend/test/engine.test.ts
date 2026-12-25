@@ -28,7 +28,7 @@ function play(outcomes: BallOutcome[], overs = 20, target: number | null = null)
   for (const o of outcomes) {
     const state = replay(batting, balls, overs, target);
     const bowler = state.bowlerId ?? (state.lastOverBowlerId === 108 ? 109 : 108);
-    balls.push(nextDelivery(state, balls, bowler, o));
+    balls.push(nextDelivery(state, bowler, o));
   }
   const state = replay(batting, balls, overs, target);
   return { balls, state, card: scorecard(batting, fielding, balls, state) };
@@ -107,7 +107,7 @@ it('simulates 300 legal innings that always finish', () => {
       const bowler = chooseBowler(fielding, balls, state, 20);
       const striker = batting.find((p) => p.id === state.strikerId)!;
       const outcome = simulateBall({ striker, bowler, fielding, state, overs: 20, target: null });
-      balls.push(nextDelivery(state, balls, bowler.id, outcome));
+      balls.push(nextDelivery(state, bowler.id, outcome));
       state = replay(batting, balls, 20, null);
     }
     const card = scorecard(batting, fielding, balls, state);

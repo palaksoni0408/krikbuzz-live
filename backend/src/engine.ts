@@ -22,7 +22,6 @@ export interface BallOutcome {
 }
 
 export interface Delivery extends BallOutcome {
-  seq: number;
   overNo: number;
   ballNo: number;
   strikerId: number;
@@ -42,6 +41,8 @@ export interface InningsState {
   bowlerId: number | null;
   lastOverBowlerId: number | null;
   freeHit: boolean;
+  /** Runs and legal balls since the last wicket. */
+  partnership: { runs: number; balls: number };
   complete: boolean;
 }
 
@@ -108,6 +109,7 @@ export function replay(
     bowlerId: null,
     lastOverBowlerId: null,
     freeHit: false,
+    partnership: { runs: 0, balls: 0 },
     complete: false,
   };
   let nextBatter = 2;
@@ -116,6 +118,8 @@ export function replay(
     s.runs += totalRuns(b);
     s.extras += b.extraRuns;
     s.bowlerId = b.bowlerId;
+    s.partnership.runs += totalRuns(b);
+    if (isLegal(b)) s.partnership.balls += 1;
 
     // The penalty run for a wide or no-ball isn't run, so it doesn't swap ends.
     const penalty = isLegal(b) ? 0 : 1;
@@ -123,6 +127,7 @@ export function replay(
 
     if (b.wicketType) {
       s.wickets += 1;
+      s.partnership = { runs: 0, balls: 0 };
       const incoming = order[nextBatter++]?.id ?? null;
       if (s.strikerId === b.dismissedId) s.strikerId = incoming;
       else s.nonStrikerId = incoming;
@@ -180,7 +185,6 @@ export function eligibleBowlers(
 /** Validates an outcome against the laws and turns it into a ball-log entry. */
 export function nextDelivery(
   state: InningsState,
-  balls: Delivery[],
   bowlerId: number,
   outcome: BallOutcome,
 ): Delivery {
@@ -221,7 +225,6 @@ export function nextDelivery(
 
   return {
     ...outcome,
-    seq: balls.length + 1,
     overNo: Math.floor(state.legalBalls / 6),
     // Wides and no-balls share the number of the ball that has to be re-bowled.
     ballNo: (state.legalBalls % 6) + 1,
