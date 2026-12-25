@@ -1,0 +1,23 @@
+# Checks the deployed backend from outside. Start it by hand from the Actions tab.
+name: Live check
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Backend address
+        default: https://krikbuzz-live-api-bwjw.onrender.com
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - run: node test/smoke.mjs "$URL"
+        env:
+          URL: ${{ inputs.url }}

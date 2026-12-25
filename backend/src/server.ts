@@ -75,6 +75,10 @@ export async function createApp(config: Config, models?: Models) {
     return report;
   };
 
+  // The address the first version used; a host may still be checking it.
+  app.get('/health', async (_req, res) => {
+    res.json(await health());
+  });
   app.use('/api', apiRoutes({
     pool,
     auth: new Auth(pool, config.JWT_SECRET),

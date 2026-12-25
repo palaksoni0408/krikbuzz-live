@@ -45,6 +45,8 @@ npm install && npm run dev  # http://localhost:3000
 - 400, 401, 403, 404, 409, 422 and 429 responses
 - scoring, chat and answers while AI is down, and refusals for unknown facts
 
+`node test/smoke.mjs <backend address>` checks a deployed server from outside, including 50 viewers. The "Live check" workflow in GitHub Actions runs it against the live site.
+
 ## Deploy
 
 1. **Supabase**: create a project. Under Connect, copy the **Session pooler** connection string. The direct one is IPv6 only, which Render may not reach.
