@@ -17,7 +17,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: CORS_ORIGIN
-        value: https://krikbuzz-live.vercel.app
+        value: https://krikbuzz-live-alpha-smoky.vercel.app
       - key: DATABASE_URL
         sync: false
       - key: GEMINI_API_KEY

@@ -2,6 +2,8 @@
 
 A mobile-first cricket match centre: live scores, ball-by-ball commentary, fan predictions with a leaderboard, match chat, and match Q&A with Gemini.
 
+Live site: https://krikbuzz-live-alpha-smoky.vercel.app
+
 **The matches are simulated.** A simulator bowls a new demo match around the clock between invented teams, so there is always something live. Admins can also score a match ball by ball from the Scoring page. No real score feed is connected.
 
 ## How it fits together
@@ -38,7 +40,7 @@ Tests need a second database, which they wipe: `createdb krikbuzz_test`, then `n
 1. **Supabase**: create a project. Under Connect, copy the **Session pooler** connection string. The direct one is IPv6 only, which Render may not reach.
 2. **Render**: create a Blueprint from this repository. Paste the connection string as `DATABASE_URL`. `GEMINI_API_KEY` and `REDIS_URL` can stay blank. Render makes up `JWT_SECRET` and `ADMIN_PASSWORD`; the admin username is `scorer`.
 3. **Vercel**: import the repository with `frontend` as the root directory, and set `NEXT_PUBLIC_API_URL` to the Render address.
-4. Set `CORS_ORIGIN` on Render to the Vercel address.
+4. Set `CORS_ORIGIN` in `render.yaml` to the Vercel address and push.
 
 To verify the database server's certificate as well as encrypting the connection, paste Supabase's CA certificate into `DATABASE_CA_CERT`.
 
