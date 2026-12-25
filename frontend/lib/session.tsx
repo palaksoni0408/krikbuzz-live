@@ -1,38 +1,42 @@
 'use client';
 
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
-import { io, type Socket } from 'socket.io-client';
-import { api, API_URL, ApiError } from './api';
+import { api, ApiError } from './api';
 import type { User } from './types';
 
+interface Tokens {
+  token: string;
+  refreshToken: string;
+}
 interface Session {
   user: User | null;
-  token: string | null;
   /** False until a saved login has been checked. */
   ready: boolean;
-  socket: Socket | null;
-  connected: boolean;
-  signIn: (mode: 'login' | 'register', username: string, password: string) => Promise<void>;
+  signIn: (
+    mode: 'login' | 'signup',
+    details: { name?: string; email: string; password: string },
+  ) => Promise<void>;
   signOut: () => void;
-  refresh: () => Promise<void>;
+  /** Calls the API as this person, renewing the login when it has run out. */
+  call: <T>(path: string, options?: { method?: string; body?: unknown }) => Promise<T>;
 }
 
 const Context = createContext<Session | null>(null);
-const KEY = 'krikbuzz.token';
+const KEY = 'krikbuzz.session';
 
 const storage = {
-  get: () => {
+  get(): Tokens | null {
     try {
-      return localStorage.getItem(KEY);
+      return JSON.parse(localStorage.getItem(KEY) ?? 'null');
     } catch {
       return null;
     }
   },
-  set: (token: string | null) => {
+  set(tokens: Tokens | null) {
     try {
-      if (token) localStorage.setItem(KEY, token);
+      if (tokens) localStorage.setItem(KEY, JSON.stringify(tokens));
       else localStorage.removeItem(KEY);
     } catch {
       // Private browsing: the login lasts until the tab closes.
@@ -41,66 +45,72 @@ const storage = {
 };
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(null);
+  const tokens = useRef<Tokens | null>(null);
+  const renewing = useRef<Promise<void> | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
-  const [socket, setSocket] = useState<Socket | null>(null);
-  const [connected, setConnected] = useState(false);
+
+  const keep = useCallback((next: Tokens | null) => {
+    tokens.current = next;
+    storage.set(next);
+    if (!next) setUser(null);
+  }, []);
+
+  const call = useCallback<Session['call']>(
+    async (path, options) => {
+      const used = tokens.current;
+      try {
+        return await api(path, { ...options, token: used?.token });
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.status !== 401 || !used) throw err;
+        // Several calls can fail at once; they share one renewal.
+        renewing.current ??= api<{ token: string }>('/auth/refresh', {
+          method: 'POST',
+          body: { refreshToken: used.refreshToken },
+        })
+          .then(({ token }) => keep({ ...used, token }))
+          .catch((failure) => {
+            if (failure instanceof ApiError && failure.status === 401) keep(null);
+            throw failure;
+          })
+          .finally(() => (renewing.current = null));
+        await renewing.current;
+        return api(path, { ...options, token: tokens.current?.token });
+      }
+    },
+    [keep],
+  );
+
+  useEffect(() => {
+    tokens.current = storage.get();
+    if (!tokens.current) return setReady(true);
+    call<{ user: User }>('/auth/me')
+      .then((r) => setUser(r.user))
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, [call]);
+
+  const signIn = useCallback<Session['signIn']>(
+    async (mode, details) => {
+      const { user: who, ...next } = await api<Tokens & { user: User }>(`/auth/${mode}`, {
+        method: 'POST',
+        body: details,
+      });
+      keep(next);
+      setUser(who);
+    },
+    [keep],
+  );
 
   const signOut = useCallback(() => {
-    storage.set(null);
-    setToken(null);
-    setUser(null);
-  }, []);
-
-  useEffect(() => {
-    const saved = storage.get();
-    if (!saved) return setReady(true);
-    api<{ user: User }>('/auth/me', { token: saved })
-      .then(({ user }) => {
-        setToken(saved);
-        setUser(user);
-      })
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) storage.set(null);
-      })
-      .finally(() => setReady(true));
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    const s = io(API_URL, { auth: { token }, transports: ['websocket', 'polling'] });
-    s.on('connect', () => setConnected(true));
-    s.on('disconnect', () => setConnected(false));
-    setSocket(s);
-    return () => {
-      s.disconnect();
-      setConnected(false);
-    };
-  }, [ready, token]);
-
-  const signIn = useCallback<Session['signIn']>(async (mode, username, password) => {
-    const res = await api<{ token: string; user: User }>(`/auth/${mode}`, {
-      method: 'POST',
-      body: { username, password },
-    });
-    storage.set(res.token);
-    setToken(res.token);
-    setUser(res.user);
-  }, []);
-
-  const refresh = useCallback(async () => {
-    if (!token) return;
-    try {
-      setUser((await api<{ user: User }>('/auth/me', { token })).user);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) signOut();
-    }
-  }, [token, signOut]);
+    const refreshToken = tokens.current?.refreshToken;
+    keep(null);
+    if (refreshToken) api('/auth/logout', { method: 'POST', body: { refreshToken } }).catch(() => {});
+  }, [keep]);
 
   const value = useMemo(
-    () => ({ user, token, ready, socket, connected, signIn, signOut, refresh }),
-    [user, token, ready, socket, connected, signIn, signOut, refresh],
+    () => ({ user, ready, signIn, signOut, call }),
+    [user, ready, signIn, signOut, call],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

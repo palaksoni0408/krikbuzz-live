@@ -3,94 +3,174 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, messageOf } from './api';
 import { useSession } from './session';
-import type { Comment, Question, Snapshot } from './types';
+import { follow } from './socket';
+import type { Ball, ChatMessage, LiveEvent, MatchState, Prediction } from './types';
 
-/** Adds the latest window of balls to the ones already loaded. */
-function merge(previous: Comment[], latest: Comment[]): Comment[] {
-  const oldest = latest.at(-1)?.id;
-  return oldest === undefined ? [] : [...latest, ...previous.filter((c) => c.id < oldest)];
-}
+const PAGE = 30;
+/** The demo never ends, so the list on screen has to stop somewhere. */
+const MAX_BALLS = 600;
+
+const saved = {
+  key: (id: string) => `krikbuzz.match.${id}`,
+  read(id: string): { state: MatchState; balls: Ball[] } | null {
+    try {
+      return JSON.parse(localStorage.getItem(this.key(id)) ?? 'null');
+    } catch {
+      return null;
+    }
+  },
+  write(id: string, state: MatchState, balls: Ball[]) {
+    try {
+      localStorage.setItem(this.key(id), JSON.stringify({ state, balls: balls.slice(0, PAGE) }));
+    } catch {
+      // No room or no permission: the match just won't open offline.
+    }
+  },
+};
 
 export function useMatch(id: string) {
-  const { socket, token, ready, refresh } = useSession();
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [commentary, setCommentary] = useState<Comment[]>([]);
-  const [reachedStart, setReachedStart] = useState(false);
-  const [questions, setQuestions] = useState<Question[] | null>(null);
+  const { user, call } = useSession();
+  const [state, setState] = useState<MatchState | null>(null);
+  const [balls, setBalls] = useState<Ball[]>([]);
+  const [chat, setChat] = useState<ChatMessage[] | null>(null);
+  const [predictions, setPredictions] = useState<Prediction[] | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [stale, setStale] = useState(false);
   const [watching, setWatching] = useState<number | null>(null);
+  const [reachedStart, setReachedStart] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [won, setWon] = useState<number | null>(null);
-  const seenQuestions = useRef<Question[] | null>(null);
+  /** When the newest ball arrived, for the prediction countdown. */
+  const [ballAt, setBallAt] = useState(() => Date.now());
+  const [attempt, setAttempt] = useState(0);
+  const lastSeq = useRef(0);
+  const known = useRef<Prediction[] | null>(null);
+  const userId = user?.id;
 
-  const apply = useCallback((s: Snapshot) => {
-    setSnapshot(s);
-    setCommentary((prev) => merge(prev, s.commentary));
-    setError(null);
-  }, []);
-
-  const loadQuestions = useCallback(async () => {
-    const { questions: next } = await api<{ questions: Question[] }>(`/matches/${id}/questions`, { token });
-    const before = seenQuestions.current;
-    if (before) {
-      const points = next
-        .filter((q) => q.awarded && before.some((b) => b.id === q.id && b.awarded === null && b.myPick))
-        .reduce((sum, q) => sum + q.awarded!, 0);
-      if (points) setWon(points);
+  const loadPredictions = useCallback(async () => {
+    if (!userId) {
+      known.current = null;
+      return setPredictions(null);
     }
-    seenQuestions.current = next;
-    setQuestions(next);
-  }, [id, token]);
+    const { predictions: next } = await call<{ predictions: Prediction[] }>(`/matches/${id}/predictions/me`);
+    const waiting = new Set(known.current?.filter((p) => p.status === 'open').map((p) => p.id));
+    const points = next.filter((p) => waiting.has(p.id)).reduce((sum, p) => sum + (p.points ?? 0), 0);
+    if (points) setWon(points);
+    known.current = next;
+    setPredictions(next);
+  }, [id, userId, call]);
+  const reloadPredictions = useRef(loadPredictions);
+  useEffect(() => {
+    reloadPredictions.current = loadPredictions;
+    loadPredictions().catch(() => {});
+  }, [loadPredictions]);
+
+  const loadChat = useCallback(
+    () => api<{ messages: ChatMessage[] }>(`/matches/${id}/chat`).then((r) => setChat(r.messages)),
+    [id],
+  );
 
   useEffect(() => {
-    let current = true;
-    api<Snapshot>(`/matches/${id}`)
-      .then((s) => current && apply(s))
-      .catch((err) => current && setError(messageOf(err)));
+    let stop: (() => void) | undefined;
+    let left = false;
+
+    const onEvent = (event: LiveEvent) => {
+      switch (event.type) {
+        case 'ball': {
+          // The server never repeats a ball; this holds even if it did.
+          if (event.seq <= lastSeq.current) return;
+          lastSeq.current = event.seq;
+          setBalls((prev) => [event, ...prev].slice(0, MAX_BALLS));
+          setBallAt(Date.now());
+          return;
+        }
+        case 'state':
+          setStale(false);
+          return setState((prev) =>
+            prev && event.state.match.lastSeq < prev.match.lastSeq ? prev : event.state,
+          );
+        case 'ready':
+          // Chat and results have no sequence, so they are read again.
+          loadChat().catch(() => {});
+          reloadPredictions.current().catch(() => {});
+          return;
+        case 'undo':
+          return setBalls((prev) => prev.filter((b) => b.seq !== event.seq));
+        case 'commentary': {
+          const texts = new Map(event.items.map((i) => [i.seq, i.text]));
+          return setBalls((prev) =>
+            prev.map((b) => (texts.has(b.seq) ? { ...b, commentary: texts.get(b.seq)!, aiCommentary: true } : b)),
+          );
+        }
+        case 'summary':
+          return setState((prev) =>
+            prev && {
+              ...prev,
+              innings: prev.innings.map((i) => (i.number === event.innings ? { ...i, summary: event } : i)),
+            },
+          );
+        case 'over_result':
+          // A crowd finishes the over together, so the reads are spread out.
+          setTimeout(() => reloadPredictions.current().catch(() => {}), Math.random() * 1000);
+          return;
+        case 'chat':
+          return setChat((prev) =>
+            prev?.some((m) => m.id === event.message.id) ? prev : [...(prev ?? []), event.message].slice(-200),
+          );
+        case 'chat_deleted':
+          return setChat((prev) => prev?.filter((m) => m.id !== event.id) ?? prev);
+        case 'presence':
+          return setWatching(event.watching);
+      }
+    };
+
+    const show = (s: MatchState, b: Ball[]) => {
+      setState(s);
+      setBalls(b);
+      setReachedStart(b.length < PAGE);
+      lastSeq.current = b[0]?.seq ?? 0;
+    };
+    const load = async () => {
+      setError(null);
+      if (!navigator.onLine) {
+        const copy = saved.read(id);
+        if (copy) {
+          show(copy.state, copy.balls);
+          setStale(true);
+        }
+      }
+      const [s, { commentary }] = await Promise.all([
+        api<MatchState>(`/matches/${id}`),
+        api<{ commentary: Ball[] }>(`/matches/${id}/commentary?limit=${PAGE}`),
+      ]);
+      if (left) return;
+      show(s, commentary);
+      setStale(false);
+      stop = follow(id, { since: () => lastSeq.current, onEvent, onStatus: setConnected });
+    };
+    load().catch((err) => {
+      if (left) return;
+      const copy = saved.read(id);
+      if (copy) {
+        show(copy.state, copy.balls);
+        setStale(true);
+      }
+      setError(messageOf(err));
+    });
+    // Opened offline: start for real as soon as there is a connection.
+    const online = () => !stop && setAttempt((n) => n + 1);
+    window.addEventListener('online', online);
     return () => {
-      current = false;
+      left = true;
+      stop?.();
+      window.removeEventListener('online', online);
     };
-  }, [id, apply]);
+  }, [id, attempt, loadChat]);
 
+  // A copy for opening the match without a connection.
   useEffect(() => {
-    if (!ready) return;
-    seenQuestions.current = null;
-    loadQuestions().catch(() => {});
-  }, [ready, loadQuestions]);
-
-  useEffect(() => {
-    if (!socket) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const join = () => {
-      socket.emit('match:join', id);
-      loadQuestions().catch(() => {});
-    };
-    const onUpdate = ({ snapshot: s }: { snapshot: Snapshot }) => {
-      if (s.match.id === id) apply(s);
-    };
-    // Votes come in bursts; one refetch covers all of them.
-    const onQuestions = ({ settled }: { settled: boolean }) => {
-      if (settled) refresh();
-      timer ??= setTimeout(() => {
-        timer = undefined;
-        loadQuestions().catch(() => {});
-      }, 300 + Math.random() * 700);
-    };
-    const onPresence = (p: { watching: number }) => setWatching(p.watching);
-
-    if (socket.connected) join();
-    socket.on('connect', join);
-    socket.on('match:update', onUpdate);
-    socket.on('questions:changed', onQuestions);
-    socket.on('presence', onPresence);
-    return () => {
-      clearTimeout(timer);
-      socket.emit('match:leave');
-      socket.off('connect', join);
-      socket.off('match:update', onUpdate);
-      socket.off('questions:changed', onQuestions);
-      socket.off('presence', onPresence);
-    };
-  }, [socket, id, apply, loadQuestions, refresh]);
+    if (state && !stale) saved.write(id, state, balls);
+  }, [id, state, balls, stale]);
 
   useEffect(() => {
     if (won === null) return;
@@ -99,18 +179,19 @@ export function useMatch(id: string) {
   }, [won]);
 
   const loadOlder = useCallback(async () => {
-    const oldest = commentary.at(-1)?.id;
+    const oldest = balls.at(-1)?.seq;
     if (!oldest) return;
-    const { commentary: older } = await api<{ commentary: Comment[] }>(
+    const { commentary } = await api<{ commentary: Ball[] }>(
       `/matches/${id}/commentary?before=${oldest}&limit=60`,
     );
-    if (older.length < 60) setReachedStart(true);
-    setCommentary((prev) => [...prev, ...older.filter((o) => o.id < (prev.at(-1)?.id ?? Infinity))]);
-  }, [id, commentary]);
+    if (commentary.length < 60) setReachedStart(true);
+    setBalls((prev) => [...prev, ...commentary.filter((b) => b.seq < (prev.at(-1)?.seq ?? Infinity))]);
+  }, [id, balls]);
 
   return {
-    snapshot, commentary, questions, watching, error, won,
-    loadOlder, loadQuestions,
-    hasOlder: !reachedStart && commentary.length >= 30,
+    state, balls, chat, predictions, connected, stale, watching, error, won, ballAt,
+    loadOlder, loadChat, loadPredictions,
+    retry: () => setAttempt((n) => n + 1),
+    hasOlder: !reachedStart && balls.length < MAX_BALLS,
   };
 }

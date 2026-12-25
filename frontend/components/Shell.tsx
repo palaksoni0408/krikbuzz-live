@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { useSession } from '@/lib/session';
+import { OfflineBanner } from './OfflineBanner';
 
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
@@ -11,11 +12,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const links = [
     { href: '/', label: 'Matches', on: path === '/' || path.startsWith('/match') },
     { href: '/leaderboard', label: 'Leaderboard', on: path === '/leaderboard' },
-    ...(user?.role === 'admin' ? [{ href: '/admin', label: 'Scoring', on: path === '/admin' }] : []),
+    ...(user?.role === 'admin' ? [{ href: '/admin', label: 'Admin', on: path === '/admin' }] : []),
   ];
 
   return (
     <div className="flex min-h-dvh flex-col">
+      <a href="#main" className="sr-only focus:not-sr-only focus:p-3">Skip to the match</a>
       <header className="border-b border-line bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 px-4">
           <Link href="/" className="py-3 font-score text-2xl font-bold leading-none">
@@ -24,9 +26,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="ml-auto flex items-center gap-3 text-sm sm:order-last">
             {user ? (
               <>
-                <span className="max-w-32 truncate">
-                  {user.username} <b className="tabular-nums">{user.points}</b> pts
-                </span>
+                <span className="max-w-32 truncate">{user.name}</span>
                 <button onClick={signOut} className="min-h-11 text-muted underline-offset-4 hover:underline">
                   Log out
                 </button>
@@ -56,7 +56,8 @@ export function Shell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-5">{children}</main>
+      <OfflineBanner />
+      <main id="main" className="mx-auto w-full max-w-5xl flex-1 px-4 py-5">{children}</main>
       <footer className="mx-auto w-full max-w-5xl px-4 pb-8 pt-4 text-sm text-muted">
         Demo matches are simulated. Their teams and players are invented.
       </footer>

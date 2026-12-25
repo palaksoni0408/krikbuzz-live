@@ -1,0 +1,35 @@
+# The whole stack on one machine: docker compose up --build
+# The passwords here are for local use only.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: krikbuzz
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U postgres -d krikbuzz
+      interval: 2s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+  api:
+    build: backend
+    ports: ["4000:4000"]
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/krikbuzz
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: local-only-secret-local-only-secret
+      CORS_ORIGIN: http://localhost:3000
+      ADMIN_USERNAME: scorer
+      ADMIN_PASSWORD: local-scorer
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+  web:
+    build: frontend
+    ports: ["3000:3000"]
+    depends_on: [api]
+volumes:
+  db:

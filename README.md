@@ -1,24 +1,27 @@
 # Krikbuzz Live
 
-A mobile-first cricket match centre: live scores, ball-by-ball commentary, fan predictions with a leaderboard, match chat, and match Q&A with Gemini.
+A mobile-first cricket match centre: live scores, AI ball-by-ball commentary, fan predictions with a leaderboard, moderated match chat, and questions answered from the match data.
 
 Live site: https://krikbuzz-live-alpha-smoky.vercel.app
 
-**The matches are simulated.** A simulator bowls a new demo match around the clock between invented teams, so there is always something live. Admins can also score a match ball by ball from the Scoring page. No real score feed is connected.
+**The matches are simulated.** The match with id `demo` never ends: a ball every 2.5 seconds, and a new game when one finishes. Teams and players are invented. Admins can also score a match by hand. No real score feed is connected.
 
-## How it fits together
+| Part | Built with | Runs on |
+| --- | --- | --- |
+| `frontend/` | Next.js, Tailwind CSS | Vercel |
+| `backend/` | Node.js, Express, native WebSockets (`ws`) | Render |
+| Database | PostgreSQL, plain SQL migrations | Supabase |
+| Pub/Sub and rate limits | Redis (optional) | Render Key Value |
+| AI | Gemini (optional) | Google |
 
-- `frontend/`: Next.js and Tailwind CSS, on Vercel
-- `backend/`: Node.js, Express and Socket.IO, on Render
-- PostgreSQL on Supabase. Every ball is stored, and scorecards are always worked out from the balls.
-- Redis on Upstash (optional), which passes live updates between backend instances and shares rate limits
-- Gemini API (optional). Without a key, or when Gemini fails, common questions are answered from the scorecard and labelled that way.
-
-Accounts use JWTs that last 7 days, with `fan` and `admin` roles. Routes and socket events are in [docs/api.md](docs/api.md).
+- [Architecture](docs/architecture.md): how no ball is lost, how AI is kept honest, how it would scale
+- [API and WebSocket reference](docs/api.md)
 
 ## Run it locally
 
-You need Node.js 22 and PostgreSQL.
+With Docker: `docker compose up --build`, then open http://localhost:3000. The admin login is `scorer` / `local-scorer`.
+
+Without Docker you need Node.js 22 and PostgreSQL:
 
 ```sh
 createdb krikbuzz
@@ -31,21 +34,29 @@ cp .env.example .env.local
 npm install && npm run dev  # http://localhost:3000
 ```
 
-Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `backend/.env` to get an admin account.
+## Tests
 
-Tests need a second database, which they wipe: `createdb krikbuzz_test`, then `npm test` in `backend/`. Set `TEST_DATABASE_URL` if it isn't on localhost.
+`npm test` in `backend/` needs PostgreSQL and Redis on localhost, or `TEST_DATABASE_URL` and `TEST_REDIS_URL`. It creates and wipes its own databases, named `krikbuzz_test_*`. It covers:
+
+- 50 WebSocket viewers each getting every ball within a second
+- reconnecting over and over while balls land, with no gap and no repeat
+- a server restart, a lost broadcast, an undone ball, and two servers sharing Redis
+- prediction scoring, duplicates, late calls and unfinished overs
+- 400, 401, 403, 404, 409, 422 and 429 responses
+- scoring, chat and answers while AI is down, and refusals for unknown facts
 
 ## Deploy
 
 1. **Supabase**: create a project. Under Connect, copy the **Session pooler** connection string. The direct one is IPv6 only, which Render may not reach.
-2. **Render**: create a Blueprint from this repository. Paste the connection string as `DATABASE_URL`. `GEMINI_API_KEY` and `REDIS_URL` can stay blank. Render makes up `JWT_SECRET` and `ADMIN_PASSWORD`; the admin username is `scorer`.
+2. **Render**: create a Blueprint from this repository. Paste the connection string as `DATABASE_URL`, and a Gemini key as `GEMINI_API_KEY` if you have one. Redis, `JWT_SECRET` and `ADMIN_PASSWORD` are made for you. The admin username is `scorer`.
 3. **Vercel**: import the repository with `frontend` as the root directory, and set `NEXT_PUBLIC_API_URL` to the Render address.
 4. Set `CORS_ORIGIN` in `render.yaml` to the Vercel address and push.
-
-To verify the database server's certificate as well as encrypting the connection, paste Supabase's CA certificate into `DATABASE_CA_CERT`.
 
 ## Limits worth knowing
 
 - A free Render server sleeps after 15 minutes without visitors and takes about a minute to wake. The match pauses with it.
+- Free Gemini quota is small. Commentary is requested in batches every 20 seconds, and only while someone is watching. Until then, or if Gemini fails, each ball has a line made from its data.
+- Every ball is kept, and a free Supabase database holds 500 MB. Watch its size if the server is kept awake for weeks.
 - Logins are kept in the browser's local storage, because the site and the API are on different domains.
-- There is no password reset, as no email address is collected.
+- There is no password reset, as the app sends no email.
+- Push notifications are not built.

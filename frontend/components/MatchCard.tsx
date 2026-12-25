@@ -1,12 +1,7 @@
 import Link from 'next/link';
-import type { Match, Team } from '@/lib/types';
+import type { MatchSummary, Team } from '@/lib/types';
 
-const startTime = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, {
-    weekday: 'short', hour: 'numeric', minute: '2-digit',
-  });
-
-export function MatchCard({ match }: { match: Match }) {
+export function MatchCard({ match }: { match: MatchSummary }) {
   const live = match.status === 'live';
   const row = (team: Team) => {
     const score = match.scores.find((s) => s.teamId === team.id);
@@ -32,18 +27,18 @@ export function MatchCard({ match }: { match: Match }) {
       className="block rounded-lg border border-line bg-white p-4 transition-colors hover:border-ink"
     >
       <p className="mb-3 flex items-center gap-2 text-sm text-muted">
-        {live && <span className="rounded bg-cherry px-1.5 font-semibold text-white">Live</span>}
+        {live && <span className="rounded bg-cherry px-1.5 font-semibold text-white">{match.continuous ? 'Live demo' : 'Live'}</span>}
         <span className="truncate">
-          {match.venue}, {match.overs} overs{match.source === 'simulated' ? ', demo' : ''}
+          {match.venue}, {match.overs} overs{match.continuous ? `, game ${match.game}` : ''}
         </span>
       </p>
       <div className="space-y-2">
-        {row(match.teamA)}
-        {row(match.teamB)}
+        {row(match.team1)}
+        {row(match.team2)}
       </div>
       {match.status !== 'live' && (
         <p className="mt-3 text-sm font-medium">
-          {match.status === 'completed' ? match.result : `Starts around ${startTime(match.startsAt)}`}
+          {match.status === 'completed' ? match.result : 'Not started yet'}
         </p>
       )}
     </Link>

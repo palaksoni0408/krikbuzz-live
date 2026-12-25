@@ -19,10 +19,10 @@ function Login() {
   // Only paths on this site, never "//elsewhere.com".
   const next = /^\/(?![/\\])/.test(requested) ? requested : '/';
   const { signIn } = useSession();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const signingUp = mode === 'register';
+  const signingUp = mode === 'signup';
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -30,7 +30,11 @@ function Login() {
     setBusy(true);
     setError(null);
     try {
-      await signIn(mode, String(form.get('username')).trim(), String(form.get('password')));
+      await signIn(mode, {
+        ...(signingUp && { name: String(form.get('name')).trim() }),
+        email: String(form.get('email')).trim(),
+        password: String(form.get('password')),
+      });
       router.replace(next);
     } catch (err) {
       setError(messageOf(err));
@@ -43,14 +47,20 @@ function Login() {
       <h1 className="font-score text-3xl font-semibold">{signingUp ? 'Create an account' : 'Log in'}</h1>
       <p className="mt-1 text-muted">You need an account to predict, chat and ask questions.</p>
       <form onSubmit={submit} className="mt-5 space-y-4">
+        {signingUp && (
+          <div>
+            <label htmlFor="name" className="mb-1 block font-medium">Name</label>
+            <input id="name" name="name" className="field" required minLength={2} maxLength={40} autoComplete="nickname" />
+            <p className="mt-1 text-sm text-muted">Other fans see this in chat and on the leaderboard.</p>
+          </div>
+        )}
         <div>
-          <label htmlFor="username" className="mb-1 block font-medium">Username</label>
+          <label htmlFor="email" className="mb-1 block font-medium">{signingUp ? 'Email' : 'Email or username'}</label>
           <input
-            id="username" name="username" className="field" required autoComplete="username"
-            autoCapitalize="none" spellCheck={false}
-            {...(signingUp && { minLength: 3, maxLength: 20, pattern: '[A-Za-z0-9_]+', title: 'Letters, numbers and underscores' })}
+            id="email" name="email" type={signingUp ? 'email' : 'text'} className="field" required
+            autoComplete={signingUp ? 'email' : 'username'} autoCapitalize="none" spellCheck={false}
           />
-          {signingUp && <p className="mt-1 text-sm text-muted">Other fans will see this. 3 to 20 letters, numbers or underscores.</p>}
+          {signingUp && <p className="mt-1 text-sm text-muted">Only used to log in. Nobody else sees it.</p>}
         </div>
         <div>
           <label htmlFor="password" className="mb-1 block font-medium">Password</label>
@@ -68,7 +78,7 @@ function Login() {
       </form>
       <button
         onClick={() => {
-          setMode(signingUp ? 'login' : 'register');
+          setMode(signingUp ? 'login' : 'signup');
           setError(null);
         }}
         className="mt-4 min-h-11 font-semibold text-cherry underline underline-offset-4"

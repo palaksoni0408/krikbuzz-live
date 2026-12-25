@@ -10,7 +10,7 @@ services:
     # NODE_ENV=production would otherwise leave out the TypeScript compiler.
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
-    healthCheckPath: /health
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
         value: "22"
@@ -23,10 +23,22 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: REDIS_URL
-        sync: false
+        fromService:
+          type: keyvalue
+          name: krikbuzz-live-redis
+          property: connectionString
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_USERNAME
         value: scorer
       - key: ADMIN_PASSWORD
         generateValue: true
+
+  # Pub/Sub between instances and shared rate limits. Nothing in it needs to last.
+  - type: keyvalue
+    name: krikbuzz-live-redis
+    plan: free
+    region: singapore
+    maxmemoryPolicy: allkeys-lru
+    # Reachable from Render's private network only.
+    ipAllowList: []

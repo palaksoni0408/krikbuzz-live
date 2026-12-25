@@ -3,6 +3,7 @@ import { Barlow, Barlow_Condensed } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { Shell } from '@/components/Shell';
 import { SessionProvider } from '@/lib/session';
+import { ServiceWorker } from '@/components/ServiceWorker';
 import './globals.css';
 
 const barlow = Barlow({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-barlow' });
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <SessionProvider>
           <Shell>{children}</Shell>
         </SessionProvider>
+        <ServiceWorker />
       </body>
     </html>
   );

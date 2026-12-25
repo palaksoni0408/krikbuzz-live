@@ -5,7 +5,7 @@ import { Loading } from '@/components/Loading';
 import { Scoreboard } from '@/components/Scoreboard';
 import { api, messageOf } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import type { Match, Snapshot, Team } from '@/lib/types';
+import type { MatchState, MatchSummary, Team } from '@/lib/types';
 
 type Outcome = {
   runsBat?: number;
@@ -25,26 +25,26 @@ export default function AdminPage() {
 }
 
 function Scoring() {
-  const { token } = useSession();
+  const { call } = useSession();
   const [teams, setTeams] = useState<Team[]>([]);
-  const [matches, setMatches] = useState<Match[]>([]);
+  const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(
     () =>
-      api<{ matches: Match[] }>('/matches')
-        .then((r) => setMatches(r.matches.filter((m) => m.source === 'manual')))
+      api<{ matches: MatchSummary[] }>('/matches')
+        .then((r) => setMatches(r.matches.filter((m) => !m.continuous)))
         .catch((err) => setError(messageOf(err))),
     [],
   );
   useEffect(() => {
     load();
-    api<{ teams: Team[] }>('/admin/teams', { token })
+    call<{ teams: Team[] }>('/admin/teams')
       .then((r) => setTeams(r.teams))
       .catch((err) => setError(messageOf(err)));
-  }, [load, token]);
+  }, [load, call]);
 
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -52,11 +52,10 @@ function Scoring() {
     setBusy(true);
     setError(null);
     try {
-      const { id } = await api<{ id: string }>('/admin/matches', {
+      const { id } = await call<{ id: string }>('/admin/matches', {
         method: 'POST',
-        token,
         body: {
-          teamAId: Number(f.get('a')), teamBId: Number(f.get('b')),
+          team1Id: Number(f.get('a')), team2Id: Number(f.get('b')),
           venue: f.get('venue'), overs: Number(f.get('overs')),
         },
       });
@@ -87,13 +86,14 @@ function Scoring() {
   }
   return (
     <div className="grid gap-8 md:grid-cols-2">
+      <Simulations />
       <section>
         <h1 className="font-score text-3xl font-semibold">Matches you score</h1>
         <ul className="mt-3 space-y-2">
           {matches.map((m) => (
             <li key={m.id}>
               <button onClick={() => setOpenId(m.id)} className="w-full rounded-lg border border-line bg-white p-4 text-left hover:border-ink">
-                <b>{m.title}</b>
+                <b>{m.name}</b>
                 <span className="block text-sm text-muted">
                   {m.venue}. {m.status === 'live' ? 'Live now' : m.status === 'upcoming' ? 'Not started' : m.result}
                 </span>
@@ -118,9 +118,70 @@ function Scoring() {
   );
 }
 
+interface Simulation {
+  matchId: string;
+  name: string;
+  running: boolean;
+  intervalMs: number;
+  currentSeq: number;
+  lastBallAt: string | null;
+}
+
+function Simulations() {
+  const { call } = useSession();
+  const [list, setList] = useState<Simulation[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    () =>
+      call<{ simulations: Simulation[] }>('/admin/simulation/status')
+        .then((r) => setList(r.simulations))
+        .catch((err) => setError(messageOf(err))),
+    [call],
+  );
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const toggle = async (s: Simulation) => {
+    setError(null);
+    try {
+      await call(`/matches/${s.matchId}/simulate${s.running ? '/stop' : ''}`, { method: 'POST' });
+      await load();
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  };
+
+  return (
+    <section className="md:col-span-2">
+      <h2 className="font-score text-2xl font-semibold">Simulator</h2>
+      <ul className="mt-3 space-y-2">
+        {list?.map((s) => (
+          <li key={s.matchId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-white p-4">
+            <span>
+              <b>{s.name}</b>
+              <span className="block text-sm tabular-nums text-muted">
+                {s.running ? `Running, a ball every ${s.intervalMs / 1000} seconds` : 'Stopped'}. {s.currentSeq} balls so far.
+              </span>
+            </span>
+            <button onClick={() => toggle(s)} className={s.running ? 'btn-quiet' : 'btn'}>
+              {s.running ? 'Stop' : 'Start'}
+            </button>
+          </li>
+        ))}
+        {list?.length === 0 && <li className="text-muted">No match is simulated on this server.</li>}
+      </ul>
+      {error && <p role="alert" className="mt-2 text-cherry">{error}</p>}
+    </section>
+  );
+}
+
 function Scorer({ id }: { id: string }) {
-  const { token } = useSession();
-  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const { call } = useSession();
+  const [snap, setSnap] = useState<MatchState | null>(null);
   const [bowler, setBowler] = useState('');
   const [extra, setExtra] = useState<Outcome['extraType'] | ''>('');
   const [wicket, setWicket] = useState('');
@@ -128,14 +189,15 @@ function Scorer({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<Snapshot>(`/matches/${id}`).then(setSnap).catch((err) => setError(messageOf(err)));
+    api<MatchState>(`/matches/${id}`).then(setSnap).catch((err) => setError(messageOf(err)));
   }, [id]);
 
   const act = async (method: string, path: string, body?: unknown) => {
     setBusy(true);
     setError(null);
     try {
-      setSnap(await api<Snapshot>(`/admin/matches/${id}${path}`, { method, token, body }));
+      const res = await call<MatchState | { state: MatchState }>(`/admin/matches/${id}${path}`, { method, body });
+      setSnap('state' in res ? res.state : res);
       setExtra('');
       setWicket('');
     } catch (err) {
@@ -145,12 +207,12 @@ function Scorer({ id }: { id: string }) {
   };
 
   if (!snap) return error ? <p role="alert">{error}</p> : <Loading what="the match" />;
-  const { match, current } = snap;
+  const { match } = snap;
 
   if (match.status === 'upcoming') {
     return (
       <section>
-        <h1 className="font-score text-3xl font-semibold">{match.title}</h1>
+        <h1 className="font-score text-3xl font-semibold">{match.name}</h1>
         <form
           className="mt-4 max-w-sm space-y-4"
           onSubmit={(e) => {
@@ -163,7 +225,7 @@ function Scorer({ id }: { id: string }) {
             <label key={name} className="block font-medium">
               {label}
               <select name={name} className="field mt-1 font-normal">
-                {[match.teamA, match.teamB].map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {[match.team1, match.team2].map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </label>
           ))}
@@ -174,7 +236,7 @@ function Scorer({ id }: { id: string }) {
     );
   }
 
-  const options = current?.nextBowlers ?? [];
+  const options = snap.nextBowlers;
   const chosen = options.some((b) => String(b.id) === bowler) ? bowler : String(options[0]?.id ?? '');
   const bowl = (runs: number) => {
     const outcome: Outcome = {};
@@ -192,7 +254,7 @@ function Scorer({ id }: { id: string }) {
 
   return (
     <div className="space-y-4">
-      <Scoreboard snapshot={snap} />
+      <Scoreboard state={snap} />
       {match.status === 'live' && (
         <div className="space-y-4 rounded-lg border border-line bg-white p-4">
           <div className="grid gap-4 sm:grid-cols-3">
@@ -242,7 +304,6 @@ function Scorer({ id }: { id: string }) {
           {error && <p role="alert" className="text-cherry">{error}</p>}
         </div>
       )}
-      <p className="text-[15px]">{snap.commentary[0]?.text}</p>
     </div>
   );
 }

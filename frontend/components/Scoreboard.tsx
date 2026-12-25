@@ -1,4 +1,4 @@
-import type { Snapshot } from '@/lib/types';
+import type { MatchState } from '@/lib/types';
 
 export function Ball({ symbol, animate }: { symbol: string; animate?: boolean }) {
   const look = symbol.startsWith('W')
@@ -17,15 +17,15 @@ export function Ball({ symbol, animate }: { symbol: string; animate?: boolean })
   );
 }
 
-export function Scoreboard({ snapshot }: { snapshot: Snapshot }) {
-  const { match, innings, current } = snapshot;
+export function Scoreboard({ state }: { state: MatchState }) {
+  const { match, innings, current, previousResult } = state;
   const now = innings.at(-1);
   const first = innings.length > 1 ? innings[0] : null;
 
   if (!now) {
     return (
       <section className="rounded-lg bg-slab p-5 text-white">
-        <h1 className="font-score text-3xl font-semibold leading-tight">{match.title}</h1>
+        <h1 className="font-score text-3xl font-semibold leading-tight">{match.name}</h1>
         <p className="mt-2 text-chalk">
           {match.venue}, {match.overs} overs a side. The match hasn't started yet.
         </p>
@@ -33,17 +33,19 @@ export function Scoreboard({ snapshot }: { snapshot: Snapshot }) {
     );
   }
 
-  const status = match.result
-    ? match.result
+  const status = now.result
+    ? now.result
     : current?.runsNeeded != null
       ? `${now.team.name} need ${current.runsNeeded} from ${current.ballsLeft} balls`
-      : `${match.battingFirstId === match.teamA.id ? match.teamA.name : match.teamB.name} batting first`;
+      : first || !current
+        ? `${now.bowlingTeam.name} need ${now.runs + 1} to win`
+        : `${now.team.name} batting first`;
 
   return (
     <section aria-label="Score" className="overflow-hidden rounded-lg bg-slab text-white">
       <div className="p-4 sm:p-5">
         <h1 className="text-sm text-chalk">
-          {match.title}, {match.venue}
+          {match.name}, {match.venue}
         </h1>
         <div className="mt-3 flex items-end justify-between gap-3">
           <div className="min-w-0">
@@ -63,6 +65,7 @@ export function Scoreboard({ snapshot }: { snapshot: Snapshot }) {
           </dl>
         </div>
         <p className="mt-2 font-medium text-willow">{status}</p>
+        {!first && previousResult && <p className="mt-1 text-sm text-chalk">Last game: {previousResult}</p>}
         {first && (
           <p className="mt-1 text-sm text-chalk">
             {first.team.name} made {first.runs}/{first.wickets} in {first.overs} overs
@@ -74,14 +77,14 @@ export function Scoreboard({ snapshot }: { snapshot: Snapshot }) {
         <div className="border-t border-white/10 bg-black/15 p-4 sm:px-5">
           <div className="flex items-center justify-between text-sm text-chalk">
             <span>
-              Over {current.overNumber}
+              Over {current.over + 1}
               {current.freeHit && <b className="ml-2 text-willow">Free hit</b>}
             </span>
             <span>{current.overRuns} off the over</span>
           </div>
           <div className="mt-2 flex min-h-9 flex-wrap gap-1.5">
             {current.thisOver.map((b, i) => (
-              <Ball key={`${current.innings}-${current.overNumber}-${i}`} symbol={b.symbol} animate={i === current.thisOver.length - 1} />
+              <Ball key={`${current.innings}-${current.over}-${i}`} symbol={b.symbol} animate={i === current.thisOver.length - 1} />
             ))}
             {current.thisOver.length === 0 && <span className="self-center text-sm text-chalk">Waiting for the first ball</span>}
           </div>
@@ -112,6 +115,10 @@ export function Scoreboard({ snapshot }: { snapshot: Snapshot }) {
               </p>
             )}
           </div>
+          <p className="mt-3 text-sm text-chalk">
+            Partnership: {current.partnership.runs} off {current.partnership.balls}{' '}
+            {current.partnership.balls === 1 ? 'ball' : 'balls'}
+          </p>
         </div>
       )}
     </section>

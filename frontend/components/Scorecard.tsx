@@ -1,4 +1,4 @@
-import type { Innings } from '@/lib/types';
+import type { Innings, Summary } from '@/lib/types';
 
 const num = 'py-2 pl-2 text-right tabular-nums';
 
@@ -16,10 +16,11 @@ export function Scorecard({ innings }: { innings: Innings[] }) {
           <section key={inn.number}>
             <h2 className="flex items-baseline justify-between gap-3 font-semibold">
               {inn.team.name}
-              <span className="font-score text-2xl tabular-nums">
+              <span className="shrink-0 font-score text-2xl tabular-nums">
                 {inn.runs}/{inn.wickets} <span className="text-base font-normal text-muted">({inn.overs})</span>
               </span>
             </h2>
+            {inn.summary && <InningsSummary summary={inn.summary} />}
             <table className="mt-2 w-full text-[15px]">
               <thead>
                 <tr className="border-b border-line text-sm text-muted">
@@ -55,7 +56,7 @@ export function Scorecard({ innings }: { innings: Innings[] }) {
             </p>
             {waiting.length > 0 && (
               <p className="mt-1 text-[15px] text-muted">
-                {inn.complete ? 'Did not bat' : 'Yet to bat'}: {waiting.map((b) => b.name).join(', ')}
+                {inn.status === 'completed' ? 'Did not bat' : 'Yet to bat'}: {waiting.map((b) => b.name).join(', ')}
               </p>
             )}
             {inn.fallOfWickets.length > 0 && (
@@ -93,6 +94,20 @@ export function Scorecard({ innings }: { innings: Innings[] }) {
           </section>
         );
       })}
+    </div>
+  );
+}
+
+function InningsSummary({ summary }: { summary: Summary }) {
+  return (
+    <div className="my-3 rounded-md bg-paper p-4">
+      <p className="leading-relaxed">{summary.text}</p>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        {summary.highlights.map((h) => <li key={h}>{h}</li>)}
+      </ul>
+      <p className="mt-2 text-sm text-muted">
+        {summary.model ? 'Written by AI from the scorecard.' : 'Made from the scorecard.'}
+      </p>
     </div>
   );
 }
